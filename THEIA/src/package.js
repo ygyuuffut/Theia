@@ -70,7 +70,7 @@ function extractBounded(entry,row){return new Promise((resolve,reject)=>{
  stream.on('data',chunk=>{if(failed)return;count+=chunk.length;if(count>row.unpacked){fail(Error('ZIP expanded beyond declared size: '+row.name));return;}for(const b of chunk)crc=crcTable[(crc^b)&255]^(crc>>>8);chunks.push(chunk);});
  stream.on('error',fail);stream.on('end',()=>{if(failed)return;if(count!==row.unpacked||((crc^0xffffffff)>>>0)!==row.crc){fail(Error('ZIP size/CRC mismatch: '+row.name));return;}const result=new Uint8Array(count);let at=0;for(const chunk of chunks){result.set(chunk,at);at+=chunk.length;}resolve(result);});stream.resume();
 });}
-async function verifyPackage(bytes,{zipHash=null,manifestText=null,releaseVersion=null}={}){
+async function verifyPackage(bytes,{zipHash=null,manifestText=null,releaseVersion=null,releaseChannel=null}={}){
  const rows=inspectZip(bytes),actualZipHash=await sha256(bytes);
  if(zipHash)insist(HASH.test(zipHash)&&actualZipHash===zipHash,'Core ZIP SHA-256 mismatch');
  const archive=await JSZip.loadAsync(bytes,{checkCRC32:false,createFolders:false});
@@ -79,6 +79,7 @@ async function verifyPackage(bytes,{zipHash=null,manifestText=null,releaseVersio
  const innerText=new TextDecoder('utf-8',{fatal:true}).decode(manifestBytes);
  if(manifestText!==null)insist(innerText===manifestText,'External/internal Manifest mismatch');
  const manifest=validateManifest(JSON.parse(innerText));if(releaseVersion)insist(manifest.release_version===releaseVersion,'Release/package version mismatch');
+ if(releaseChannel)insist(manifest.channel===releaseChannel,'Release/package channel mismatch');
  const expectedNames=new Set(['manifest.json',...manifest.files.map(f=>f.path)]);insist(expectedNames.size===rows.length&&rows.every(r=>expectedNames.has(r.name)),'Unlisted ZIP files');
  let payloadBytes;for(const file of manifest.files){const row=rows.find(r=>r.name===file.path);insist(row&&row.unpacked===file.size,'File size mismatch: '+file.path);const data=await extractBounded(archive.file(file.path),row);insist(data.length===file.size&&await sha256(data)===file.sha256,'File SHA-256 mismatch: '+file.path);if(file.path==='payload.json')payloadBytes=data;}
  const payload=validatePayload(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(payloadBytes)));

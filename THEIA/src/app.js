@@ -1,4 +1,4 @@
-/* THEIA 1.0.3: three-step local wizard. Input/package code is never executed here. */
+/* THEIA three-step local wizard. Input/package code is never executed here. */
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
@@ -81,9 +81,9 @@ function paint(){
  if(game){$('game-name').textContent=game.name;$('game-version').textContent=game.version;}
  $('core-options').hidden=!!selected;$('core-candidate').hidden=!selected;
  if(selected){
-  $('core-version').textContent='SYNODIC - '+selected.info.manifest.release_version;
+  $('core-version').textContent='SYNODIC - '+selected.label;
   $('core-source').textContent=selected.local?'Installing From Local Zip File':'Installing From Web';
-  $('install-core-version').textContent='SYNODIC - '+selected.info.manifest.release_version;
+  $('install-core-version').textContent='SYNODIC - '+selected.label;
  }
  $('export-name').textContent=outputName();
  $('compatibility-label').textContent=compatibility?(compatibility.compatible?'Compatible':'Not Compatible'):'Checking…';
@@ -177,8 +177,8 @@ async function resetCore(){
 async function importBytes(bytes,expected){
  return rpc('package',{bytes,expected},[bytes]);
 }
-function activate(info,local){
- selected={info,local};compatibility=null;resetForce();clearOutput();catalogOpen=false;
+function activate(info,local,label=info.manifest.release_version){
+ selected={info,local,label};compatibility=null;resetForce();clearOutput();catalogOpen=false;
  $('fallback-download').hidden=true;
  message(info.originVerified?'':'Core integrity checked; package origin is not independently verified.','warning');
  paint();showScreen('core-screen');
@@ -189,13 +189,20 @@ async function loadCore(file){
  try{
   await rpc('clear-package');if(current!==generation)return;
   if(file.size>16*1024*1024)throw Error('Core ZIP exceeds 16 MiB.');
-  let bytes=await file.arrayBuffer();if(current!==generation)return;
-  let info=await importBytes(bytes);
+  const bytes=await file.arrayBuffer();if(current!==generation)return;
+  const info=await importBytes(bytes);
   if(current!==generation)return;
   const manifest=info.manifest;
-  const digest=catalog?.officialDigests.find(d=>d.version===manifest.release_version&&d.asset===manifest.asset_name&&d.preview===['rc','beta'].includes(manifest.channel));
-  if(digest){bytes=await file.arrayBuffer();if(current!==generation)return;info=await importBytes(bytes,{zipHash:digest.hash,releaseVersion:manifest.release_version});}
-  if(current!==generation)return;activate(info,true);
+  const preview=['rc','beta'].includes(manifest.channel);
+  // Several milestone releases can publish different ZIPs under the same version and filename.
+  const published=(catalog?.officialDigests??[]).filter(d=>d.version===manifest.release_version&&d.asset===manifest.asset_name&&d.preview===preview);
+  const matches=published.filter(d=>d.hash===info.zipHash&&(d.milestone===null||manifest.channel==='stable'));
+  if(published.length&&!matches.length){
+   await rpc('clear-package');
+   throw Error('Core ZIP SHA-256 does not match a published package for this version.');
+  }
+  const label=matches.length===1?matches[0].label:manifest.release_version;
+  activate({...info,originVerified:matches.length>0},true,label);
  }catch(error){
   if(current!==generation)return;
   forgetCore();catalogOpen=false;showScreen('core-screen');
@@ -205,7 +212,8 @@ async function loadCore(file){
 }
 function compatibleCandidates(){
  const all=catalog?.choices||[];
- return all.filter(c=>!c.manifest||c.manifest.games.some(g=>g.version===game?.version)).sort((a,b)=>compareVersions(b.version,a.version));
+ return all.filter(c=>!c.manifest||c.manifest.games.some(g=>g.version===game?.version))
+  .sort((a,b)=>compareVersions(b.version,a.version)||(b.milestone??-1)-(a.milestone??-1));
 }
 function releaseNotes(candidate){
  if(candidate){
@@ -229,7 +237,7 @@ function renderCatalog({focus=false}={}){
   button.setAttribute('role','option');button.setAttribute('aria-selected',String(candidate.id===highlighted?.id));
   button.setAttribute('tabindex',candidate.id===highlighted?.id||!highlighted&&candidate===firstSelectable?'0':'-1');
   button.disabled=busy||candidate.blocked===true;
-  const title=document.createElement('span');title.textContent='SYNODIC - '+candidate.version;button.append(title);
+  const title=document.createElement('span');title.textContent='SYNODIC - '+candidate.label;button.append(title);
   button.setAttribute('aria-label',title.textContent+(!candidate.verifiedMetadata?translated(' — compatibility not verified',' — 相容性尚未確認'):''));
   function choose(){highlighted=candidate;renderCatalog({focus:true});}
   button.addEventListener('click',choose);
@@ -287,10 +295,12 @@ async function obtain(){
   if(current!==generation)return;
   message('Verifying SYNODIC Core…');
   const expected={releaseVersion:candidate.version};
+  // The ZIP's manifest must establish the stable channel even if the external asset was unreadable.
+  if(candidate.milestone!==null)expected.releaseChannel='stable';
   if(candidate.zipHash)expected.zipHash=candidate.zipHash;
   if(candidate.manifestText!==null)expected.manifestText=candidate.manifestText;
   const info=await importBytes(data.buffer,expected);
-  if(current!==generation)return;activate(info,false);
+  if(current!==generation)return;activate(info,false,candidate.label);
  }catch(error){
   if(current!==generation)return;forgetCore();catalogOpen=false;showScreen('core-screen');
   if(['NETWORK','HTTP','RATE_LIMIT'].includes(error.code)){

@@ -6,10 +6,13 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
 version=json.loads((ROOT/'package.json').read_text())['version']
-files=[ROOT/p for p in ['README.md','AGENTS.md','package.json','.gitignore','build_local.py','package_source.py','package_release.py','LICENSE.md','COPYING','CHANGELOG.md','THIRD-PARTY-NOTICES.md']]
+files=[ROOT/p for p in ['README.md','AGENTS.md','package.json','.gitignore','build_local.py','serve_local.cjs','prepare_ui_fonts.py','package_source.py','package_release.py','LICENSE.md','COPYING','CHANGELOG.md','THIRD-PARTY-NOTICES.md']]
 for directory in ['src','vendor','assets/fonts','assets/brand','docs','tests']:
-    files += sorted(p for p in (ROOT/directory).iterdir() if p.is_file() and p.suffix in {'.js','.html','.css','.md','.woff2','.txt','.py','.cjs','.mjs','.svg'})
+    files += sorted(p for p in (ROOT/directory).iterdir() if p.is_file() and p.suffix in {'.js','.html','.css','.md','.woff2','.txt','.py','.cjs','.mjs','.svg','.json'})
 files += [ROOT/p for p in ['research/manifest-candidate.toml','research/REPRODUCING.md','research/SOURCES.md']]
+acceptance_report=ROOT/f'research/evidence/acceptance-{version}.json'
+if acceptance_report.is_file():
+    files.append(acceptance_report)
 assert len(set(files))==len(files)
 assert all(p.is_relative_to(ROOT) and 'generated' not in p.parts and 'SYNODIC' not in p.parts for p in files)
 destination=ROOT/f'dist/THEIA-{version}-source.zip'

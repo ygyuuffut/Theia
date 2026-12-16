@@ -7,7 +7,22 @@ const TheiaDistribution=(()=>{
   if(u.protocol!=='https:'||u.username||u.password||u.port||!hosts.has(u.hostname))throw Error('Use a public HTTPS GitHub release or static source.');
   return u.href;
  }
- function tagVersion(tag){const value=String(tag).replace(/^v/,'');parseVersion(value);return value;}
+ function parseReleaseTag(tag){
+  if(typeof tag!=='string')throw Error('Invalid Release Tag.');
+  const label=tag.replace(/^v/,'');
+  const match=/^(\d+\.\d+\.\d+)-(\d{4})$/.exec(label);
+  const version=match?match[1]:label;
+  // A four-digit publisher milestone is separate from the Core's SemVer.
+  const milestone=match?Number(match[2]):null;
+  return {version,label,milestone,preview:parseVersion(version).pre.length>0};
+ }
+ function matchesTag(manifest,{version,milestone}){
+  return manifest.release_version===version&&(milestone===null||manifest.channel==='stable');
+ }
+ function officialDigest(candidate,asset){
+  const {tag,version,label,milestone,preview,zipHash}=candidate;
+  return {tag,version,label,milestone,preview,asset,hash:zipHash};
+ }
  function failure(message,code){return Object.assign(Error(message),{code});}
  function createClient(){
   const cache=new Map();let apiRetryAt=0;
@@ -58,11 +73,13 @@ const TheiaDistribution=(()=>{
       if(signal?.aborted)throw new DOMException('Cancelled','AbortError');
       if(tags.has(entry.tag)||typeof entry.manifest_text!=='string'||new TextEncoder().encode(entry.manifest_text).length>256*1024||!hashPattern.test(entry.zip_sha256))throw Error('Invalid or duplicate static index entry.');
       tags.add(entry.tag);const manifest=await validateManifest(JSON.parse(entry.manifest_text));
-      if(tagVersion(entry.tag)!==manifest.release_version)throw Error('Static index Tag and Manifest version do not match.');
+      const parsedTag=parseReleaseTag(entry.tag);
+      if(!matchesTag(manifest,parsedTag))throw Error('Static index Tag and Manifest version or channel do not match.');
       const zipURL=allowedURL(entry.zip_url),preview=['rc','beta'].includes(manifest.channel);
       const releaseURL='https://github.com/'+repository+'/releases/tag/'+encodeURIComponent(entry.tag);
-      choices.push({id:entry.tag,tag:entry.tag,version:manifest.release_version,preview,manifest,manifestText:entry.manifest_text,zipURL,downloadURL:zipURL,zipHash:entry.zip_sha256,notes:typeof entry.release_notes==='string'?entry.release_notes:'',releaseURL,verifiedMetadata:true});
-      officialDigests.push({tag:entry.tag,version:manifest.release_version,asset:manifest.asset_name,hash:entry.zip_sha256,preview});
+      const candidate={...parsedTag,id:entry.tag,tag:entry.tag,preview,manifest,manifestText:entry.manifest_text,zipURL,downloadURL:zipURL,zipHash:entry.zip_sha256,notes:typeof entry.release_notes==='string'?entry.release_notes:'',releaseURL,verifiedMetadata:true};
+      choices.push(candidate);
+      officialDigests.push(officialDigest(candidate,manifest.asset_name));
      }
      const result={choices,officialDigests,incomplete:false,source:'index',warning:'',cached:false};cache.set(key,{at:Date.now(),result});return result;
     }catch(error){if(signal?.aborted)throw error;indexWarning='Static index unavailable: '+error.message+' ';}
@@ -79,24 +96,25 @@ const TheiaDistribution=(()=>{
     for(const release of releases){
      if(signal?.aborted)throw new DOMException('Cancelled','AbortError');
      if(release.draft)continue;
-     let version;try{version=tagVersion(release.tag_name);}catch{continue;}
+     let parsedTag;try{parsedTag=parseReleaseTag(release.tag_name);}catch{continue;}
      const assets=Array.isArray(release.assets)?release.assets:[],zips=assets.filter(a=>/^synodic-core-.+\.zip$/.test(a.name));if(zips.length!==1)continue;
      const zip=zips[0],preview=release.prerelease===true;
-     if(preview!==!!parseVersion(version).pre.length){incomplete=true;continue;}
-     const zipHash=digest(zip);if(zipHash)officialDigests.push({tag:release.tag_name,version,asset:zip.name,hash:zipHash,preview});
-     const candidate={id:release.tag_name,tag:release.tag_name,version,preview,manifest:null,manifestText:null,zipURL:allowedURL(zip.url),downloadURL:allowedURL(zip.browser_download_url),zipHash,notes:typeof release.body==='string'?release.body:'',releaseURL:'https://github.com/'+repository+'/releases/tag/'+encodeURIComponent(release.tag_name),verifiedMetadata:false};
+     if(preview!==parsedTag.preview){incomplete=true;continue;}
+     const zipHash=digest(zip);
+     const candidate={...parsedTag,id:release.tag_name,tag:release.tag_name,manifest:null,manifestText:null,zipURL:allowedURL(zip.url),downloadURL:allowedURL(zip.browser_download_url),zipHash,notes:typeof release.body==='string'?release.body:'',releaseURL:'https://github.com/'+repository+'/releases/tag/'+encodeURIComponent(release.tag_name),verifiedMetadata:false};
      const asset=assets.find(a=>a.name==='manifest.json');
      try{
       if(!asset||failures>=3)throw failure('Manifest is unavailable. Compatibility will be checked after importing the Core ZIP.','NETWORK');
       onStatus('Reading '+release.tag_name+' metadata…');
       const raw=await bytes(asset.url,{signal,limit:256*1024}),text=new TextDecoder('utf-8',{fatal:true}).decode(raw);
       const manifest=await validateManifest(JSON.parse(text));
-      if(manifest.release_version!==version||['rc','beta'].includes(manifest.channel)!==preview||manifest.asset_name!==zip.name)throw Error('Release Tag, channel or asset does not match its Manifest.');
+      if(!matchesTag(manifest,parsedTag)||['rc','beta'].includes(manifest.channel)!==preview||manifest.asset_name!==zip.name)throw Error('Release Tag, channel or asset does not match its Manifest.');
       Object.assign(candidate,{manifest,manifestText:text,verifiedMetadata:true});
      }catch(error){
       if(signal?.aborted)throw error;incomplete=true;failures++;
       if(!['NETWORK','HTTP','RATE_LIMIT'].includes(error.code)){candidate.blocked=true;candidate.metadataError=error.message;}else candidate.metadataError=error.message;
      }
+     if(zipHash&&!candidate.blocked)officialDigests.push(officialDigest(candidate,zip.name));
      choices.push(candidate);
     }
     const result={choices,officialDigests,incomplete,source:'github',warning:indexWarning+(incomplete?'Some release metadata could not be verified. This is not proof that no compatible release exists.':''),cached:false};cache.set(key,{at:Date.now(),result});return result;
@@ -108,5 +126,5 @@ const TheiaDistribution=(()=>{
   }
   return {bytes,list,clearCache:()=>cache.clear()};
  }
- return {allowedURL,tagVersion,createClient};
+ return {allowedURL,createClient};
 })();
