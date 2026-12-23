@@ -10,11 +10,12 @@ const TheiaDistribution=(()=>{
  function parseReleaseTag(tag){
   if(typeof tag!=='string')throw Error('Invalid Release Tag.');
   const label=tag.replace(/^v/,'');
-  const match=/^(\d+\.\d+\.\d+)-(\d{4})$/.exec(label);
+  const match=/^(\d+\.\d+\.\d+)-(\d{4})(?:\.(\d{2}))?$/.exec(label);
   const version=match?match[1]:label;
-  // A four-digit publisher milestone is separate from the Core's SemVer.
+  // Milestones and their optional two-digit patch levels are publisher labels.
   const milestone=match?Number(match[2]):null;
-  return {version,label,milestone,preview:parseVersion(version).pre.length>0};
+  const milestonePatch=match?.[3]===undefined?null:Number(match[3]);
+  return {version,label,milestone,milestonePatch,preview:parseVersion(version).pre.length>0};
  }
  function matchesTag(manifest,{version,milestone}){
   return manifest.release_version===version&&(milestone===null||manifest.channel==='stable');

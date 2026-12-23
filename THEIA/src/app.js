@@ -213,7 +213,9 @@ async function loadCore(file){
 function compatibleCandidates(){
  const all=catalog?.choices||[];
  return all.filter(c=>!c.manifest||c.manifest.games.some(g=>g.version===game?.version))
-  .sort((a,b)=>compareVersions(b.version,a.version)||(b.milestone??-1)-(a.milestone??-1));
+  .sort((a,b)=>compareVersions(b.version,a.version)
+   ||(b.milestone??-1)-(a.milestone??-1)
+   ||(b.milestonePatch??-1)-(a.milestonePatch??-1));
 }
 function releaseNotes(candidate){
  if(candidate){
