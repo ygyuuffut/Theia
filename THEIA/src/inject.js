@@ -8,10 +8,19 @@ function detectGame(text) {
   if (!text.includes('<tw-storydata') || !text.includes('format="SugarCube"')) throw invalid('Not a recognized STG SugarCube export');
   const scripts = [...text.matchAll(/<script\b[^>]*\bid=["']twine-user-script["'][^>]*>([\s\S]*?)<\/script>/gi)];
   if (scripts.length !== 1) throw invalid('Missing or duplicate native game script');
-  const versions = [...scripts[0][1].matchAll(/window\.STG_VERSION\s*=\s*(['"])(.*?)\1/g)].map(m => m[2]);
-  if (versions.length !== 1 || !isGameVersion(versions[0].replace(/^v/, ''))) throw invalid('Missing, duplicate or unsupported STG version declaration');
+  const script = scripts[0][1];
+  const versions = [...script.matchAll(/window\.STG_VERSION\s*=\s*(['"])(.*?)\1/g)].map(m => m[2]);
+  if (versions.length !== 1) throw invalid('Missing or duplicate STG version declaration');
+  const declared = versions[0];
+  let version = declared.replace(/^v/, '');
+  // The 0.3000 Demo spells its version differently from the Core Manifest.
+  // Keep the native declaration intact for the injected diagnostic config.
+  if (version === '0.3000 DEMO' && /\bwindow\.STG_DEMO\s*=\s*true\s*;/.test(script)) {
+    version = '0.3000-demo';
+  }
+  if (!isGameVersion(version)) throw invalid('Unsupported STG version declaration');
   const injected = /<!-- STG-[A-Z-]+:(?:START|END) -->|id=["'](?:LUNAR-|MOONSHINE-|lunar\.|moonshine\.)/.test(text);
-  return {declared: versions[0], version: versions[0].replace(/^v/, ''), injected};
+  return {declared, version, injected};
 }
 // Python read_text() uses universal newlines; retain this only in the oracle experiment.
 function normalizeText(text) { return text.replace(/\r\n?/g, '\n'); }
